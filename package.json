@@ -1,0 +1,16 @@
+{
+  "name": "mecit-gmail",
+  "version": "1.0.0",
+  "description": "Gmail gelen kutusundaki maillerin konu basliklarini gruplayip Excel ciktisi uretir.",
+  "type": "commonjs",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@google-cloud/local-auth": "^3.0.1",
+    "exceljs": "^4.4.0",
+    "googleapis": "^173.0.0"
+  }
+}

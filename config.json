@@ -1,0 +1,9 @@
+{
+  "daysBack": 30,
+  "startDate": "",
+  "endDate": "",
+  "scope": "inbox",
+  "maxResults": 2000,
+  "concurrency": 15,
+  "outputDir": "output"
+}
