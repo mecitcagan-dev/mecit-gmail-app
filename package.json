@@ -1,16 +1,26 @@
 {
   "name": "mecit-gmail",
-  "version": "1.0.0",
-  "description": "Gmail gelen kutusundaki maillerin konu basliklarini gruplayip Excel ciktisi uretir.",
+  "version": "2.0.0",
+  "description": "Gmail gelen kutusunu izleyip yeni mailleri AI ile analiz eden ve ozet rapor maili gonderen otomatik sistem. Ayrica manuel Excel konu gruplama araci icerir.",
   "type": "commonjs",
-  "main": "src/index.js",
+  "main": "src/server.js",
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/server.js",
+    "dev": "node src/server.js",
+    "monitor": "node src/monitor.js",
+    "excel": "node src/index.js",
+    "setup-oauth": "node src/setup-oauth.js"
   },
   "license": "MIT",
   "dependencies": {
+    "@google-cloud/firestore": "^7.10.0",
     "@google-cloud/local-auth": "^3.0.1",
+    "@google-cloud/secret-manager": "^5.6.0",
+    "@google-cloud/storage": "^7.14.0",
+    "cookie-session": "^2.1.0",
+    "dotenv": "^16.4.5",
     "exceljs": "^4.4.0",
+    "express": "^4.21.2",
     "googleapis": "^173.0.0"
   }
 }

@@ -4,7 +4,16 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 
+// .env dosyasini (varsa) yukle - yalnizca yerel gelistirme icindir.
+// Bulutta degerler ortam degiskeni / Secret Manager uzerinden gelir.
+try {
+  require('dotenv').config({ path: path.join(ROOT, '.env') });
+} catch (e) {
+  // dotenv kurulu degilse sessizce gec; ortam degiskenleri yine de okunur.
+}
+
 const DEFAULTS = {
+  // --- Manuel Excel araci (mevcut) ---
   daysBack: 30,
   startDate: '',
   endDate: '',
@@ -12,6 +21,22 @@ const DEFAULTS = {
   maxResults: 2000,
   concurrency: 15,
   outputDir: 'output',
+
+  // --- Otomatik izleme (monitor) / web dashboard ---
+  watchedAccount: '',
+  reportEmail: '',
+  reportFromName: 'Mail Rapor Sistemi',
+  pollingIntervalMinutes: 15,
+  // Hic durum kaydi yoksa (ilk senkronda) geriye donuk bakilacak sure.
+  monitorLookbackMinutes: 1440, // 1 gun
+  minMailsForReport: 1,
+  aiProvider: 'groq',
+  aiModel: 'llama-3.1-8b-instant',
+  aiBaseUrl: '',
+  aiBatchSize: 10,
+  aiBodyMaxChars: 300,
+  aiBatchDelayMs: 15000,
+  maxMailsPerAnalysis: 50,
 };
 
 function pad(n) {
@@ -29,16 +54,36 @@ function parseISODate(s) {
   return new Date(y, m - 1, d);
 }
 
-function loadConfig() {
-  let userConfig = {};
-  if (fs.existsSync(CONFIG_PATH)) {
-    try {
-      userConfig = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-    } catch (e) {
-      throw new Error(`config.json okunamadi / gecersiz JSON: ${e.message}`);
-    }
+function readUserConfig() {
+  if (!fs.existsSync(CONFIG_PATH)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  } catch (e) {
+    throw new Error(`config.json okunamadi / gecersiz JSON: ${e.message}`);
   }
-  const cfg = { ...DEFAULTS, ...userConfig };
+}
+
+// Ortam degiskeni doluysa config.json degerini ezer (bulut/CI icin esneklik).
+function withEnvOverrides(cfg) {
+  const map = {
+    watchedAccount: process.env.WATCHED_ACCOUNT,
+    reportEmail: process.env.REPORT_EMAIL,
+    aiProvider: process.env.AI_PROVIDER,
+    aiModel: process.env.AI_MODEL,
+    aiBaseUrl: process.env.AI_BASE_URL,
+  };
+  const out = { ...cfg };
+  for (const [key, val] of Object.entries(map)) {
+    if (val !== undefined && val !== '') out[key] = val;
+  }
+  if (process.env.POLLING_INTERVAL_MINUTES) {
+    out.pollingIntervalMinutes = Number(process.env.POLLING_INTERVAL_MINUTES);
+  }
+  return out;
+}
+
+function loadConfig() {
+  const cfg = withEnvOverrides({ ...DEFAULTS, ...readUserConfig() });
 
   // Tarih araligini coz: acik startDate+endDate verildiyse onu, yoksa daysBack kullan
   let start;

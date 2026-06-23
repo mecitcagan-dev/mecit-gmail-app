@@ -1,0 +1,12 @@
+node_modules
+output
+data
+.git
+.cursor
+.env
+credentials.json
+token.json
+state.json
+*.md
+deploy
+run.bat

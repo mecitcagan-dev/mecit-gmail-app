@@ -3,7 +3,7 @@ const path = require('path');
 const http = require('http');
 const { URL } = require('url');
 const { google } = require('googleapis');
-const { OAuth2Client } = require('google-auth-library');
+const OAuth2Client = google.auth.OAuth2;
 const open = require('open');
 const destroyer = require('server-destroy');
 const { ROOT } = require('./config');
@@ -11,10 +11,20 @@ const { ROOT } = require('./config');
 // node-fetch v2 (gaxios default) Node 24'te Google token endpoint'inde "Premature close" verir.
 const TRANSPORTER_OPTIONS = { fetchImplementation: globalThis.fetch };
 
-// Salt-okunur: uygulama hicbir maili degistiremez/silemez.
-const SCOPES = ['https://www.googleapis.com/auth/gmail.readonly'];
+// Salt-okunur okuma + rapor maili gonderme izni.
+const SCOPES = [
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.send',
+];
 const CREDENTIALS_PATH = path.join(ROOT, 'credentials.json');
 const TOKEN_PATH = path.join(ROOT, 'token.json');
+
+// Bulut ortaminda miyiz? Cloud Run Job/Service bu degiskenleri ayarlar.
+function isCloudRuntime() {
+  return Boolean(
+    process.env.USE_SECRET_MANAGER || process.env.CLOUD_RUN_JOB || process.env.K_SERVICE
+  );
+}
 
 // token.json varsa yetkili istemciyi yukle (tarayici acmadan).
 function loadSavedCredentialsIfExist() {
@@ -25,6 +35,44 @@ function loadSavedCredentialsIfExist() {
   } catch (e) {
     return null;
   }
+}
+
+// Secret Manager'dan bir secret'in en guncel surumunu duz metin olarak okur.
+async function readSecret(client, projectId, name) {
+  const [version] = await client.accessSecretVersion({
+    name: `projects/${projectId}/secrets/${name}/versions/latest`,
+  });
+  return version.payload.data.toString('utf8');
+}
+
+// Bulut modu: OAuth client + refresh token'i Secret Manager'dan al, yetkili istemci kur.
+async function loadFromSecretManager() {
+  const projectId = process.env.GCP_PROJECT_ID;
+  if (!projectId) {
+    throw new Error('GCP_PROJECT_ID tanimli degil; Secret Manager kullanilamaz.');
+  }
+  const { SecretManagerServiceClient } = require('@google-cloud/secret-manager');
+  const client = new SecretManagerServiceClient();
+
+  const clientSecretName = process.env.GMAIL_OAUTH_CLIENT_SECRET || 'gmail-oauth-client';
+  const tokenSecretName = process.env.GMAIL_TOKEN_SECRET || 'gmail-refresh-token';
+
+  const credRaw = await readSecret(client, projectId, clientSecretName);
+  const tokenRaw = await readSecret(client, projectId, tokenSecretName);
+
+  const credParsed = JSON.parse(credRaw);
+  const key = credParsed.installed || credParsed.web || credParsed;
+  const token = JSON.parse(tokenRaw);
+
+  return google.auth.fromJSON(
+    {
+      type: 'authorized_user',
+      client_id: token.client_id || key.client_id,
+      client_secret: token.client_secret || key.client_secret,
+      refresh_token: token.refresh_token,
+    },
+    { transporterOptions: TRANSPORTER_OPTIONS }
+  );
 }
 
 // OAuth sonrasi refresh_token'i token.json'a kaydet (sonraki calistirmalar sessiz).
@@ -106,6 +154,7 @@ function authenticate(options) {
       const authorizeUrl = client.generateAuthUrl({
         redirect_uri: redirectUri.toString(),
         access_type: 'offline',
+        prompt: 'consent',
         scope: SCOPES.join(' '),
       });
 
@@ -117,18 +166,14 @@ function authenticate(options) {
   });
 }
 
-async function authorize() {
-  const saved = loadSavedCredentialsIfExist();
-  if (saved) return saved;
-
+// Tarayici acarak yeniden giris yapar ve token.json'a kaydeder (setup-oauth icin).
+async function runInteractiveAuth() {
   if (!fs.existsSync(CREDENTIALS_PATH)) {
     throw new Error(
       'credentials.json bulunamadi. Google Cloud\'dan OAuth "Desktop app" kimlik ' +
         'bilgisini indirip proje koküne koyun. Adimlar icin README.md\'ye bakin.'
     );
   }
-
-  // Tarayici acilir, cihazdaki hesapla giris yapip izin verilir.
   const client = await authenticate({ scopes: SCOPES, keyfilePath: CREDENTIALS_PATH });
   if (client.credentials && client.credentials.refresh_token) {
     saveCredentials(client);
@@ -136,4 +181,18 @@ async function authorize() {
   return client;
 }
 
-module.exports = { authorize };
+async function authorize() {
+  // 1) Bulut: Secret Manager'dan oku (tarayici yok).
+  if (isCloudRuntime()) {
+    return loadFromSecretManager();
+  }
+
+  // 2) Yerel: kayitli token.json varsa kullan.
+  const saved = loadSavedCredentialsIfExist();
+  if (saved) return saved;
+
+  // 3) Yerel ilk kurulum: tarayicidan giris yap.
+  return runInteractiveAuth();
+}
+
+module.exports = { authorize, runInteractiveAuth, TOKEN_PATH, CREDENTIALS_PATH };

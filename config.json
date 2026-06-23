@@ -5,5 +5,19 @@
   "scope": "inbox",
   "maxResults": 2000,
   "concurrency": 15,
-  "outputDir": "output"
+  "outputDir": "output",
+
+  "watchedAccount": "",
+  "reportEmail": "",
+  "reportFromName": "Mail Rapor Sistemi",
+  "pollingIntervalMinutes": 15,
+  "monitorLookbackMinutes": 1440,
+  "minMailsForReport": 1,
+  "aiProvider": "groq",
+  "aiModel": "llama-3.1-8b-instant",
+  "aiBaseUrl": "",
+  "aiBatchSize": 10,
+  "aiBodyMaxChars": 300,
+  "aiBatchDelayMs": 15000,
+  "maxMailsPerAnalysis": 50
 }

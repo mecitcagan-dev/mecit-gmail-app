@@ -78,6 +78,73 @@ async function fetchMessages(gmail, ids, concurrency, onProgress) {
   return messages.filter(Boolean);
 }
 
+function decodeBase64Url(data) {
+  return Buffer.from(data.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+}
+
+// HTML govdeden kaba bir duz metin cikar (etiketleri at, bosluklari sadelestir).
+function htmlToText(html) {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// payload agacini gez; text/plain'i tercih et, yoksa text/html'i metne cevir.
+function extractBody(payload) {
+  if (!payload) return '';
+  let plain = '';
+  let html = '';
+
+  function walk(part) {
+    if (!part) return;
+    const mime = part.mimeType || '';
+    const data = part.body && part.body.data;
+    if (data) {
+      if (mime === 'text/plain' && !plain) plain = decodeBase64Url(data);
+      else if (mime === 'text/html' && !html) html = decodeBase64Url(data);
+    }
+    if (Array.isArray(part.parts)) part.parts.forEach(walk);
+  }
+  walk(payload);
+
+  const text = plain || (html ? htmlToText(html) : '');
+  return text.trim();
+}
+
+// ID'ler icin tam mesaji cek: baslik + snippet + duz metin govde (AI analizi icin).
+async function fetchMessagesWithBody(gmail, ids, concurrency, onProgress, bodyMaxChars = 4000) {
+  const messages = await mapWithConcurrency(
+    ids,
+    concurrency,
+    async (id) => {
+      const res = await gmail.users.messages.get({ userId: 'me', id, format: 'full' });
+      const data = res.data;
+      const headers = (data.payload && data.payload.headers) || [];
+      const dateMs = Number(data.internalDate);
+      const body = extractBody(data.payload);
+      return {
+        id,
+        threadId: data.threadId,
+        subject: getHeader(headers, 'Subject'),
+        from: getHeader(headers, 'From'),
+        to: getHeader(headers, 'To'),
+        date: dateMs ? new Date(dateMs) : new Date(getHeader(headers, 'Date')),
+        snippet: data.snippet || '',
+        body: body.slice(0, bodyMaxChars),
+      };
+    },
+    onProgress
+  );
+  return messages.filter(Boolean);
+}
+
 async function getMessages(auth, query, { maxResults, concurrency }, callbacks = {}) {
   const gmail = google.gmail({ version: 'v1', auth });
   const ids = await listMessageIds(gmail, query, maxResults);
@@ -86,4 +153,56 @@ async function getMessages(auth, query, { maxResults, concurrency }, callbacks =
   return fetchMessages(gmail, ids, concurrency, callbacks.onProgress);
 }
 
-module.exports = { getMessages };
+// Monitor icin: sorguya uyan yeni mailleri govdesiyle birlikte getirir.
+async function getMessagesWithBody(auth, query, { maxResults, concurrency }, callbacks = {}) {
+  const gmail = google.gmail({ version: 'v1', auth });
+  const ids = await listMessageIds(gmail, query, maxResults);
+  if (callbacks.onListed) callbacks.onListed(ids.length);
+  if (ids.length === 0) return [];
+  return fetchMessagesWithBody(gmail, ids, concurrency, callbacks.onProgress);
+}
+
+function encodeHeaderUtf8(value) {
+  // RFC 2047 - basligi UTF-8 base64 olarak kodla (Turkce karakter guvenligi).
+  return `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`;
+}
+
+// HTML bir maili Gmail API ile gonderir (users.messages.send, base64url MIME).
+async function sendEmail(auth, { from, fromName, to, subject, html }) {
+  const gmail = google.gmail({ version: 'v1', auth });
+  const fromHeader = fromName ? `${encodeHeaderUtf8(fromName)} <${from}>` : from;
+
+  const mime = [
+    `From: ${fromHeader}`,
+    `To: ${to}`,
+    `Subject: ${encodeHeaderUtf8(subject)}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    Buffer.from(html, 'utf8').toString('base64'),
+  ].join('\r\n');
+
+  const raw = Buffer.from(mime, 'utf8')
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+  const res = await gmail.users.messages.send({ userId: 'me', requestBody: { raw } });
+  return res.data;
+}
+
+// Yetkili hesabin e-posta adresini dondurur (rapor From alani icin).
+async function getProfileEmail(auth) {
+  const gmail = google.gmail({ version: 'v1', auth });
+  const res = await gmail.users.getProfile({ userId: 'me' });
+  return res.data.emailAddress;
+}
+
+module.exports = {
+  getMessages,
+  getMessagesWithBody,
+  sendEmail,
+  getProfileEmail,
+};
